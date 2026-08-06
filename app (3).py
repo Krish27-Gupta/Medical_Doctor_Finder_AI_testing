@@ -299,11 +299,41 @@ def places_agent(specialist, city, tavily_client, geolocator_tuple):
     else:
         coords = CITY_FALLBACK_COORDS.get(city.lower().strip())
 
-    query = f"Best {specialist} hospitals and doctors in {city}"
-    response = tavily_client.search(query=query, max_results=5)
+    # Tavily's plain search matches loosely on generic words like "best",
+    # which was pulling in irrelevant hits (dictionary definitions, "Best
+    # Buy", "Best Buddies International", etc). Use a more specific,
+    # quoted query, ask Tavily for its higher-quality "advanced" search
+    # depth, over-fetch a bit, and then filter out anything that doesn't
+    # actually look medical before trimming to the final list.
+    query = f'"{specialist}" doctor hospital clinic appointment {city} India'
+    response = tavily_client.search(query=query, max_results=10, search_depth="advanced")
+
+    MEDICAL_KEYWORDS = (
+        "doctor", "hospital", "clinic", "physician", "specialist",
+        "medical", "healthcare", "health care", "appointment", "consult",
+        "surgeon", "treatment", "diagnos",
+    )
+    IRRELEVANT_DOMAINS = (
+        "dictionary.com", "merriam-webster.com", "cambridge.org",
+        "bestbuy.com", "wikipedia.org", "thesaurus.com",
+    )
+
+    def is_relevant(item):
+        title = (item.get("title") or "").lower()
+        content = (item.get("content") or "").lower()
+        url = (item.get("url") or "").lower()
+        if any(bad in url for bad in IRRELEVANT_DOMAINS):
+            return False
+        return any(kw in title or kw in content for kw in MEDICAL_KEYWORDS)
+
+    raw_results = response.get("results", [])
+    filtered = [item for item in raw_results if is_relevant(item)]
+    # If filtering was too aggressive (e.g. an unusual specialist name),
+    # fall back to the unfiltered list rather than showing nothing.
+    final_items = (filtered or raw_results)[:5]
 
     results = []
-    for item in response.get("results", []):
+    for item in final_items:
         results.append({
             "Name": item.get("title", "N/A"),
             "Rating": "N/A",
@@ -600,9 +630,21 @@ with tab1:
         submitted = st.form_submit_button("Find Doctors", type="primary", disabled=not keys_ready)
     st.markdown('</div>', unsafe_allow_html=True)
 
+    # ── Run the pipeline on submit and cache the results in session_state ──
+    #
+    # Streamlit reruns the whole script on every widget interaction. All of
+    # the results below used to live inside `if submitted:`, which is only
+    # True on the exact rerun triggered by clicking "Find Doctors" — so
+    # submitting the *Medicine Reminder* form further down (a separate
+    # widget) triggered its own rerun where `submitted` was False again,
+    # wiping out the map, comparison table, and recommendation. Stashing the
+    # computed results in st.session_state means they're re-rendered from
+    # there on every rerun, regardless of which widget triggered it, and the
+    # (slow, paid) LLM/search calls only run again on an actual new search.
     if submitted:
         if not symptom or not city:
             st.warning("Please enter at least a symptom and a city.")
+            st.session_state.pop("tab1_results", None)
         else:
             llm = get_llm(gemini_key)
             tavily_client = get_tavily_client(tavily_key)
@@ -611,99 +653,122 @@ with tab1:
 
             query = query_agent(symptom, city, budget)
             specialist = symptom_agent(query["symptom"])
-            st.success(f"✅ Recommended Specialist: **{specialist}**")
 
             with st.spinner("Searching nearby hospitals and doctors..."):
                 results, coords = places_agent(specialist, query["city"], tavily_client, geolocator_tuple)
 
             if not results:
                 st.error("❌ No hospitals found — check the city name and try again.")
+                st.session_state.pop("tab1_results", None)
             else:
                 df = pd.DataFrame(results)
 
-                st.markdown('<div class="section-card">', unsafe_allow_html=True)
-                st.subheader("🏥 Search Results")
-                st.dataframe(df[["Name", "Rating", "Address", "URL"]], use_container_width=True)
-                st.markdown('</div>', unsafe_allow_html=True)
-
-                # ---- Map: geocode each hospital & plot on a folium map ----
-                st.markdown('<div class="section-card">', unsafe_allow_html=True)
-                st.subheader("🗺️ Hospital / Clinic Map")
+                located_hospitals = None
                 if coords:
                     with st.spinner("Locating hospitals on the map..."):
                         located_hospitals = geocode_hospitals(results, query["city"], coords, geolocator_tuple)
-                    m = map_agent(query["city"], coords, located_hospitals)
-                    components.html(m._repr_html_(), height=450)
-                    st.caption(
-                        "📍 Markers with a precise address are geocoded from the hospital name; "
-                        "others are placed approximately within the searched city since an exact "
-                        "street address wasn't available from the search results."
-                    )
-                else:
-                    st.warning("Couldn't determine coordinates for this city, so the map can't be shown.")
-                st.markdown('</div>', unsafe_allow_html=True)
-
-                # ---- Comparison table (HTML) ----
-                # Rendered inside an iframe via components.html so it can
-                # never be misinterpreted by Streamlit's Markdown parser
-                # (see the note above build_html_comparison_table).
-                st.markdown('<div class="section-card">', unsafe_allow_html=True)
-                st.subheader("📊 Comparison Table")
-                table_height = min(140 + 68 * len(df), 620)
-                components.html(build_html_comparison_table(df), height=table_height, scrolling=True)
-                st.markdown('</div>', unsafe_allow_html=True)
 
                 with st.spinner("Comparing hospitals..."):
                     comparison = comparison_agent(df, comparison_chain)
-                st.markdown('<div class="section-card">', unsafe_allow_html=True)
-                st.subheader("🧠 AI Comparison Summary")
-                st.markdown(comparison)
-                st.markdown('</div>', unsafe_allow_html=True)
 
                 with st.spinner("Generating recommendation..."):
-                    recommendation = recommendation_agent(comparison, budget or "Not specified", specialist, recommendation_chain)
-                st.markdown('<div class="section-card">', unsafe_allow_html=True)
-                st.subheader("⭐ Final Recommendation")
-                st.markdown(recommendation)
-                st.markdown('</div>', unsafe_allow_html=True)
+                    recommendation = recommendation_agent(
+                        comparison, budget or "Not specified", specialist, recommendation_chain
+                    )
 
-                st.markdown('<div class="section-card">', unsafe_allow_html=True)
-                st.subheader("📅 Booking Guide")
-                for step in booking_agent(specialist, query["city"]):
-                    st.markdown(f'<div class="booking-step">{step}</div>', unsafe_allow_html=True)
-                st.markdown('</div>', unsafe_allow_html=True)
-
-                st.markdown('<div class="section-card">', unsafe_allow_html=True)
-                st.subheader("📄 Export Report")
-                pdf_buffer = export_pdf(recommendation)
-                st.download_button(
-                    "Download Recommendation as PDF",
-                    data=pdf_buffer,
-                    file_name="Healthcare_Report.pdf",
-                    mime="application/pdf",
-                )
-                st.markdown('</div>', unsafe_allow_html=True)
-
-                st.markdown('<div class="section-card">', unsafe_allow_html=True)
-                st.subheader("💊 Medicine Reminder (optional)")
-                with st.form("reminder_form"):
-                    med_name = st.text_input("Medicine Name")
-                    med_dosage = st.text_input("Dosage (e.g. 1 tablet)")
-                    med_freq = st.text_input("Frequency (e.g. Morning & Night)")
-                    reminder_submitted = st.form_submit_button("Set Reminder")
-                if reminder_submitted:
-                    if med_name:
-                        st.info(
-                            f"💊 **{med_name}** — {med_dosage or 'dosage not specified'}, "
-                            f"{med_freq or 'timing not specified'}.\n\n"
-                            "⚠️ Remember to take your medicine exactly as prescribed by your doctor."
-                        )
-                    else:
-                        st.warning("Enter a medicine name to set a reminder.")
-                st.markdown('</div>', unsafe_allow_html=True)
-
+                st.session_state.tab1_results = {
+                    "df": df,
+                    "coords": coords,
+                    "located_hospitals": located_hospitals,
+                    "specialist": specialist,
+                    "city": query["city"],
+                    "comparison": comparison,
+                    "recommendation": recommendation,
+                }
     elif not keys_ready:
         st.caption("Fill in your API keys in the sidebar, then this form will unlock.")
+
+    # ── Render whatever the last successful search produced ──
+    data = st.session_state.get("tab1_results")
+    if data:
+        df = data["df"]
+
+        st.success(f"✅ Recommended Specialist: **{data['specialist']}**")
+
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.subheader("🏥 Search Results")
+        st.dataframe(df[["Name", "Rating", "Address", "URL"]], use_container_width=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        # ---- Map: hospitals geocoded & plotted on a folium map ----
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.subheader("🗺️ Hospital / Clinic Map")
+        if data["coords"]:
+            m = map_agent(data["city"], data["coords"], data["located_hospitals"])
+            components.html(m._repr_html_(), height=450)
+            st.caption(
+                "📍 Markers with a precise address are geocoded from the hospital name; "
+                "others are placed approximately within the searched city since an exact "
+                "street address wasn't available from the search results."
+            )
+        else:
+            st.warning("Couldn't determine coordinates for this city, so the map can't be shown.")
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        # ---- Comparison table (HTML) ----
+        # Rendered inside an iframe via components.html so it can
+        # never be misinterpreted by Streamlit's Markdown parser
+        # (see the note above build_html_comparison_table).
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.subheader("📊 Comparison Table")
+        table_height = min(140 + 68 * len(df), 620)
+        components.html(build_html_comparison_table(df), height=table_height, scrolling=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.subheader("🧠 AI Comparison Summary")
+        st.markdown(data["comparison"])
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.subheader("⭐ Final Recommendation")
+        st.markdown(data["recommendation"])
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.subheader("📅 Booking Guide")
+        for step in booking_agent(data["specialist"], data["city"]):
+            st.markdown(f'<div class="booking-step">{step}</div>', unsafe_allow_html=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.subheader("📄 Export Report")
+        pdf_buffer = export_pdf(data["recommendation"])
+        st.download_button(
+            "Download Recommendation as PDF",
+            data=pdf_buffer,
+            file_name="Healthcare_Report.pdf",
+            mime="application/pdf",
+        )
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.subheader("💊 Medicine Reminder (optional)")
+        with st.form("reminder_form"):
+            med_name = st.text_input("Medicine Name")
+            med_dosage = st.text_input("Dosage (e.g. 1 tablet)")
+            med_freq = st.text_input("Frequency (e.g. Morning & Night)")
+            reminder_submitted = st.form_submit_button("Set Reminder")
+        if reminder_submitted:
+            if med_name:
+                st.info(
+                    f"💊 **{med_name}** — {med_dosage or 'dosage not specified'}, "
+                    f"{med_freq or 'timing not specified'}.\n\n"
+                    "⚠️ Remember to take your medicine exactly as prescribed by your doctor."
+                )
+            else:
+                st.warning("Enter a medicine name to set a reminder.")
+        st.markdown('</div>', unsafe_allow_html=True)
 
 # ---- Tab 2: free-form autonomous tool-using agent ----------------------
 with tab2:
