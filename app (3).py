@@ -1,8 +1,8 @@
-import os
 import io
 import re
 import random
 import html as html_lib
+from contextlib import contextmanager
 
 import streamlit as st
 import pandas as pd
@@ -10,173 +10,46 @@ import folium
 from folium.plugins import MarkerCluster
 import streamlit.components.v1 as components
 
-# ────────────────────────────────────────────────────────────────────────
-# Page setup
-# ────────────────────────────────────────────────────────────────────────
 st.set_page_config(page_title="Medical Doctor Finder", page_icon="🏥", layout="wide")
 
-# ────────────────────────────────────────────────────────────────────────
-# Custom CSS — background + general UI polish
-# ────────────────────────────────────────────────────────────────────────
+# ── Dark theme CSS ──────────────────────────────────────────────────────
 st.markdown("""
 <style>
-/* App background — darker theme */
-.stApp {
-    background: linear-gradient(160deg, #0b1220 0%, #0f2027 45%, #10221f 100%);
-    background-attachment: fixed;
-}
-
-/* Make sure all default text is readable on the dark background */
-.stApp, .stApp p, .stApp li, .stApp span, .stApp label,
-.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5,
-.stApp .stMarkdown, .stApp .stCaption, .stApp [data-testid="stWidgetLabel"] p,
-.stApp [data-testid="stMarkdownContainer"] {
-    color: #e6edf3;
-}
-
-/* Sidebar */
-section[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #0a3d3a 0%, #08211f 100%);
-}
-section[data-testid="stSidebar"] * {
-    color: #ecfeff !important;
-}
-section[data-testid="stSidebar"] input {
-    color: #f0fdfa !important;
-    background-color: #0f2e2b !important;
-    border: 1px solid #14b8a6 !important;
-}
-
-/* Text inputs / text areas in the main body */
-.stApp input, .stApp textarea {
-    background-color: #14202b !important;
-    color: #f1f5f9 !important;
-    border: 1px solid #2b3b4b !important;
-}
-
-/* Hero banner */
-.hero-banner {
-    background: linear-gradient(120deg, #0e7490 0%, #0f766e 100%);
-    padding: 28px 32px;
-    border-radius: 18px;
-    color: white;
-    margin-bottom: 22px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
-}
-.hero-banner h1 {
-    margin: 0 0 6px 0;
-    font-size: 2rem;
-    color: white;
-}
-.hero-banner p {
-    margin: 0;
-    opacity: 0.95;
-    font-size: 1rem;
-    color: white;
-}
-
-/* Section cards */
-.section-card {
-    background: rgba(255,255,255,0.05);
-    border: 1px solid rgba(255,255,255,0.10);
-    border-radius: 16px;
-    padding: 22px 24px;
-    margin-bottom: 20px;
-    box-shadow: 0 4px 18px rgba(0,0,0,0.35);
-}
-.section-card h3, .section-card h2 {
-    margin-top: 0;
-    color: #e6edf3;
-}
-
-/* Buttons */
-.stButton>button, .stFormSubmitButton>button {
-    border-radius: 10px;
-    background: linear-gradient(120deg, #0e7490, #0f766e);
-    color: white;
-    border: none;
-    font-weight: 600;
-    padding: 0.55em 1.4em;
-    transition: transform 0.15s ease;
-}
-.stButton>button:hover, .stFormSubmitButton>button:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 6px 16px rgba(14,165,233,0.35);
-}
-
-/* Tabs */
-.stTabs [data-baseweb="tab"] {
-    font-weight: 600;
-    font-size: 1.02rem;
-    color: #e6edf3;
-}
-
-/* Comparison HTML table */
-.compare-table-wrap {
-    overflow-x: auto;
-    border-radius: 12px;
-    border: 1px solid #1f3b3a;
-}
-table.compare-table {
-    border-collapse: collapse;
-    width: 100%;
-    font-size: 0.93rem;
-    background: #101a24;
-}
-table.compare-table th {
-    background: linear-gradient(120deg, #0e7490, #0f766e);
-    color: white;
-    text-align: left;
-    padding: 10px 12px;
-    position: sticky;
-    top: 0;
-}
-table.compare-table td {
-    padding: 10px 12px;
-    border-bottom: 1px solid #1f2c38;
-    vertical-align: top;
-    color: #dbe4ea;
-}
-table.compare-table tr:nth-child(even) td {
-    background: #16212c;
-}
-table.compare-table tr:hover td {
-    background: #1a2f2c;
-}
-table.compare-table a {
-    color: #5eead4;
-    text-decoration: none;
-    font-weight: 600;
-}
-
-/* Booking steps */
-.booking-step {
-    background: rgba(255,255,255,0.05);
-    border-left: 4px solid #14b8a6;
-    border-radius: 8px;
-    padding: 10px 14px;
-    margin-bottom: 8px;
-    color: #dbe4ea;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.25);
-}
-
-/* Alert boxes (success/warning/error/info) stay legible on dark bg */
-.stAlert p {
-    color: inherit;
-}
+.stApp { background: linear-gradient(160deg, #0b1220 0%, #0f2027 45%, #10221f 100%); background-attachment: fixed; }
+.stApp, .stApp p, .stApp li, .stApp span, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5,
+.stApp .stMarkdown, .stApp .stCaption, .stApp [data-testid="stWidgetLabel"] p, .stApp [data-testid="stMarkdownContainer"] { color: #e6edf3; }
+section[data-testid="stSidebar"] { background: linear-gradient(180deg, #0a3d3a 0%, #08211f 100%); }
+section[data-testid="stSidebar"] * { color: #ecfeff !important; }
+section[data-testid="stSidebar"] input { color: #f0fdfa !important; background-color: #0f2e2b !important; border: 1px solid #14b8a6 !important; }
+.stApp input, .stApp textarea { background-color: #14202b !important; color: #f1f5f9 !important; border: 1px solid #2b3b4b !important; }
+.hero-banner { background: linear-gradient(120deg, #0e7490 0%, #0f766e 100%); padding: 28px 32px; border-radius: 18px; color: white; margin-bottom: 22px; box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
+.hero-banner h1 { margin: 0 0 6px 0; font-size: 2rem; color: white; }
+.hero-banner p { margin: 0; opacity: 0.95; font-size: 1rem; color: white; }
+.section-card { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 16px; padding: 22px 24px; margin-bottom: 20px; box-shadow: 0 4px 18px rgba(0,0,0,0.35); }
+.section-card h3, .section-card h2 { margin-top: 0; color: #e6edf3; }
+.stButton>button, .stFormSubmitButton>button { border-radius: 10px; background: linear-gradient(120deg, #0e7490, #0f766e); color: white; border: none; font-weight: 600; padding: 0.55em 1.4em; transition: transform 0.15s ease; }
+.stButton>button:hover, .stFormSubmitButton>button:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(14,165,233,0.35); }
+.stTabs [data-baseweb="tab"] { font-weight: 600; font-size: 1.02rem; color: #e6edf3; }
+.compare-table-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid #1f3b3a; }
+.booking-step { background: rgba(255,255,255,0.05); border-left: 4px solid #14b8a6; border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; color: #dbe4ea; box-shadow: 0 2px 8px rgba(0,0,0,0.25); }
+.stAlert p { color: inherit; }
 </style>
-""", unsafe_allow_html=True)
-
-st.markdown("""
 <div class="hero-banner">
   <h1>🏥 Medical Appointment & Doctor Finder Assistant</h1>
   <p>Symptom → Specialist → Search → Compare → Recommend → Book. Educational project, not medical advice.</p>
 </div>
 """, unsafe_allow_html=True)
 
-# ────────────────────────────────────────────────────────────────────────
-# Sidebar — API keys
-# ────────────────────────────────────────────────────────────────────────
+
+@contextmanager
+def card():
+    """Wraps a block of Streamlit widgets in a styled '.section-card' div."""
+    st.markdown('<div class="section-card">', unsafe_allow_html=True)
+    yield
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
+# ── Sidebar — API keys ───────────────────────────────────────────────────
 with st.sidebar:
     st.header("🔑 API Keys")
     gemini_key = st.text_input("Gemini API Key", type="password", help="Get one free at https://aistudio.google.com/apikey")
@@ -189,16 +62,12 @@ keys_ready = bool(gemini_key) and bool(tavily_key)
 if not keys_ready:
     st.info("👈 Enter your Gemini and Tavily API keys in the sidebar to get started.")
 
-# ────────────────────────────────────────────────────────────────────────
-# Lazy imports of things that need the API keys / are heavy
-# ────────────────────────────────────────────────────────────────────────
+
+# ── Lazy resources (need API keys / are heavy) ──────────────────────────
 @st.cache_resource(show_spinner=False)
 def get_llm(_gemini_key):
     from langchain_google_genai import ChatGoogleGenerativeAI
-    return ChatGoogleGenerativeAI(
-        model="gemini-3.5-flash-lite",
-        google_api_key=_gemini_key
-    )
+    return ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", google_api_key=_gemini_key)
 
 
 @st.cache_resource(show_spinner=False)
@@ -212,7 +81,6 @@ def get_geolocator():
     from geopy.geocoders import Nominatim
     from geopy.extra.rate_limiter import RateLimiter
     geolocator = Nominatim(user_agent="medical_ai_streamlit")
-    # RateLimiter respects Nominatim's usage policy (max ~1 req/sec)
     geocode = RateLimiter(geolocator.geocode, min_delay_seconds=1, max_retries=1, error_wait_seconds=1.0, swallow_exceptions=True)
     return geolocator, geocode
 
@@ -221,33 +89,19 @@ def extract_text(content):
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(
-            block.get("text", "") if isinstance(block, dict) else str(block)
-            for block in content
-        )
+        return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
     return str(content)
 
 
-# ────────────────────────────────────────────────────────────────────────
-# Agent 1 — Query Agent
-# ────────────────────────────────────────────────────────────────────────
+# ── Agent 1/2 — Query & Symptom agents ──────────────────────────────────
 def query_agent(symptom, city, budget):
-    return {
-        "symptom": symptom.lower().strip(),
-        "city": city.title().strip(),
-        "budget": budget,
-    }
+    return {"symptom": symptom.lower().strip(), "city": city.title().strip(), "budget": budget}
 
 
-# ────────────────────────────────────────────────────────────────────────
-# Agent 2 — Symptom Agent
-# ────────────────────────────────────────────────────────────────────────
 SPECIALISTS = {
-    "fever": "General Physician", "cold": "General Physician",
-    "cough": "General Physician", "flu": "General Physician",
+    "fever": "General Physician", "cold": "General Physician", "cough": "General Physician", "flu": "General Physician",
     "headache": "Neurologist", "migraine": "Neurologist",
-    "skin allergy": "Dermatologist", "rash": "Dermatologist",
-    "acne": "Dermatologist", "eczema": "Dermatologist",
+    "skin allergy": "Dermatologist", "rash": "Dermatologist", "acne": "Dermatologist", "eczema": "Dermatologist",
     "chest pain": "Cardiologist", "heart pain": "Cardiologist",
     "eye pain": "Ophthalmologist", "blurred vision": "Ophthalmologist",
     "tooth pain": "Dentist", "gum pain": "Dentist",
@@ -260,63 +114,39 @@ def symptom_agent(symptom):
     return SPECIALISTS.get(symptom.lower().strip(), "General Physician")
 
 
-# ────────────────────────────────────────────────────────────────────────
-# Fallback coordinates for common Indian cities, used only when live
-# geocoding (Nominatim) is unavailable/rate-limited/blocked, so the map
-# still has something reasonable to center on.
-# ────────────────────────────────────────────────────────────────────────
+# Fallback coordinates for common Indian cities, used only when live geocoding fails.
 CITY_FALLBACK_COORDS = {
-    "delhi": (28.6139, 77.2090), "new delhi": (28.6139, 77.2090),
-    "mumbai": (19.0760, 72.8777), "bangalore": (12.9716, 77.5946),
-    "bengaluru": (12.9716, 77.5946), "chennai": (13.0827, 80.2707),
-    "kolkata": (22.5726, 88.3639), "hyderabad": (17.3850, 78.4867),
-    "pune": (18.5204, 73.8567), "ahmedabad": (23.0225, 72.5714),
-    "jaipur": (26.9124, 75.7873), "lucknow": (26.8467, 80.9462),
-    "surat": (21.1702, 72.8311), "kanpur": (26.4499, 80.3319),
-    "nagpur": (21.1458, 79.0882), "indore": (22.7196, 75.8577),
-    "bhopal": (23.2599, 77.4126), "patna": (25.5941, 85.1376),
-    "chandigarh": (30.7333, 76.7794), "gurugram": (28.4595, 77.0266),
-    "gurgaon": (28.4595, 77.0266), "noida": (28.5355, 77.3910),
+    "delhi": (28.6139, 77.2090), "new delhi": (28.6139, 77.2090), "mumbai": (19.0760, 72.8777),
+    "bangalore": (12.9716, 77.5946), "bengaluru": (12.9716, 77.5946), "chennai": (13.0827, 80.2707),
+    "kolkata": (22.5726, 88.3639), "hyderabad": (17.3850, 78.4867), "pune": (18.5204, 73.8567),
+    "ahmedabad": (23.0225, 72.5714), "jaipur": (26.9124, 75.7873), "lucknow": (26.8467, 80.9462),
+    "surat": (21.1702, 72.8311), "kanpur": (26.4499, 80.3319), "nagpur": (21.1458, 79.0882),
+    "indore": (22.7196, 75.8577), "bhopal": (23.2599, 77.4126), "patna": (25.5941, 85.1376),
+    "chandigarh": (30.7333, 76.7794), "gurugram": (28.4595, 77.0266), "gurgaon": (28.4595, 77.0266),
+    "noida": (28.5355, 77.3910),
 }
 
 
-# ────────────────────────────────────────────────────────────────────────
-# Agent 3 — Search / Places Agent (Tavily)
-# ────────────────────────────────────────────────────────────────────────
-def places_agent(specialist, city, tavily_client, geolocator_tuple):
-    """Search hospitals/doctors via Tavily. Geocoding the city is used only
-    to center the map — if it fails (network hiccup, Nominatim rate limit,
-    etc.) the search results are still returned so the user isn't blocked."""
-    geolocator, geocode = geolocator_tuple
+# ── Agent 3 — Search / Places Agent (Tavily) ────────────────────────────
+MEDICAL_KEYWORDS = (
+    "doctor", "hospital", "clinic", "physician", "specialist", "medical",
+    "healthcare", "health care", "appointment", "consult", "surgeon", "treatment", "diagnos",
+)
+IRRELEVANT_DOMAINS = ("dictionary.com", "merriam-webster.com", "cambridge.org", "bestbuy.com", "wikipedia.org", "thesaurus.com")
 
+
+def places_agent(specialist, city, tavily_client, geolocator_tuple):
+    """Search hospitals/doctors via Tavily. Geocoding is only used to center the
+    map — if it fails, search results are still returned so the user isn't blocked."""
+    geolocator, geocode = geolocator_tuple
     try:
         location = geocode(city)
     except Exception:
         location = None
+    coords = (location.latitude, location.longitude) if location else CITY_FALLBACK_COORDS.get(city.lower().strip())
 
-    if location:
-        coords = (location.latitude, location.longitude)
-    else:
-        coords = CITY_FALLBACK_COORDS.get(city.lower().strip())
-
-    # Tavily's plain search matches loosely on generic words like "best",
-    # which was pulling in irrelevant hits (dictionary definitions, "Best
-    # Buy", "Best Buddies International", etc). Use a more specific,
-    # quoted query, ask Tavily for its higher-quality "advanced" search
-    # depth, over-fetch a bit, and then filter out anything that doesn't
-    # actually look medical before trimming to the final list.
     query = f'"{specialist}" doctor hospital clinic appointment {city} India'
     response = tavily_client.search(query=query, max_results=10, search_depth="advanced")
-
-    MEDICAL_KEYWORDS = (
-        "doctor", "hospital", "clinic", "physician", "specialist",
-        "medical", "healthcare", "health care", "appointment", "consult",
-        "surgeon", "treatment", "diagnos",
-    )
-    IRRELEVANT_DOMAINS = (
-        "dictionary.com", "merriam-webster.com", "cambridge.org",
-        "bestbuy.com", "wikipedia.org", "thesaurus.com",
-    )
 
     def is_relevant(item):
         title = (item.get("title") or "").lower()
@@ -327,55 +157,40 @@ def places_agent(specialist, city, tavily_client, geolocator_tuple):
         return any(kw in title or kw in content for kw in MEDICAL_KEYWORDS)
 
     raw_results = response.get("results", [])
-    filtered = [item for item in raw_results if is_relevant(item)]
-    # If filtering was too aggressive (e.g. an unusual specialist name),
-    # fall back to the unfiltered list rather than showing nothing.
-    final_items = (filtered or raw_results)[:5]
-
-    results = []
-    for item in final_items:
-        results.append({
-            "Name": item.get("title", "N/A"),
-            "Rating": "N/A",
-            "Address": city,
-            "URL": item.get("url", ""),
-            "Content": item.get("content", ""),
-        })
+    final_items = ([i for i in raw_results if is_relevant(i)] or raw_results)[:5]
+    results = [
+        {"Name": i.get("title", "N/A"), "Rating": "N/A", "Address": city, "URL": i.get("url", ""), "Content": i.get("content", "")}
+        for i in final_items
+    ]
     return results, coords
 
 
 def geocode_hospitals(results, city, city_coords, geolocator_tuple):
-    """Try to find real coordinates for each hospital/clinic result.
-    Falls back to a small jittered offset around the city center when a
-    specific address can't be resolved, so every result still shows on
-    the map in roughly the right area."""
+    """Geocode each result; fall back to a small jittered offset around the
+    city center so every result still shows on the map in roughly the right area."""
     geolocator, geocode = geolocator_tuple
     city_lat, city_lon = city_coords
     located = []
     for item in results:
-        lat, lon, precise = None, None, False
+        lat = lon = None
+        precise = False
         name = item.get("Name", "")
-        # Try a couple of query variants for better geocoding hit-rate
-        for query in (f"{name}, {city}", f"{name.split(':')[0].split(' - ')[0]}, {city}"):
+        for q in (f"{name}, {city}", f"{name.split(':')[0].split(' - ')[0]}, {city}"):
             try:
-                loc = geocode(query)
+                loc = geocode(q)
             except Exception:
                 loc = None
             if loc:
                 lat, lon, precise = loc.latitude, loc.longitude, True
                 break
         if lat is None:
-            # Fallback: jitter around the city center so markers don't overlap
             lat = city_lat + random.uniform(-0.02, 0.02)
             lon = city_lon + random.uniform(-0.02, 0.02)
-            precise = False
         located.append({**item, "lat": lat, "lon": lon, "precise_location": precise})
     return located
 
 
-# ────────────────────────────────────────────────────────────────────────
-# Agent 5 & 6 — Comparison / Recommendation chains (built once LLM is ready)
-# ────────────────────────────────────────────────────────────────────────
+# ── Agents 5/6 — Comparison / Recommendation chains ─────────────────────
 def build_chains(llm):
     from langchain_core.prompts import ChatPromptTemplate
     from langchain_core.runnables import RunnableLambda
@@ -416,7 +231,6 @@ versus the stated budget. End with one line stating this is not professional
 medical advice.
 """)
     recommendation_chain = recommendation_prompt | llm | RunnableLambda(lambda msg: extract_text(msg.content))
-
     return comparison_chain, recommendation_chain
 
 
@@ -425,16 +239,10 @@ def comparison_agent(df, comparison_chain):
 
 
 def recommendation_agent(comparison_html, budget, specialist, recommendation_chain):
-    return recommendation_chain.invoke({
-        "comparison_table_html": comparison_html,
-        "budget": budget,
-        "specialist": specialist,
-    })
+    return recommendation_chain.invoke({"comparison_table_html": comparison_html, "budget": budget, "specialist": specialist})
 
 
-# ────────────────────────────────────────────────────────────────────────
-# Agent 6b — Tool-using autonomous agent
-# ────────────────────────────────────────────────────────────────────────
+# ── Agent 6b — Tool-using autonomous agent ──────────────────────────────
 @st.cache_resource(show_spinner=False)
 def build_tool_agent(_gemini_key, _tavily_key):
     from langchain_core.tools import tool
@@ -450,9 +258,7 @@ def build_tool_agent(_gemini_key, _tavily_key):
         """Search the web for hospitals and doctors of a given specialist in a given city.
         Returns a markdown table of results."""
         results, _ = places_agent(specialist, city, tavily_client, geolocator_tuple)
-        if not results:
-            return "No results found."
-        return pd.DataFrame(results).to_markdown(index=False)
+        return pd.DataFrame(results).to_markdown(index=False) if results else "No results found."
 
     @tool
     def compare_hospitals_tool(hospitals_markdown_table: str) -> str:
@@ -472,9 +278,7 @@ def build_tool_agent(_gemini_key, _tavily_key):
     )
 
 
-# ────────────────────────────────────────────────────────────────────────
-# Agent 7 — Booking Guide
-# ────────────────────────────────────────────────────────────────────────
+# ── Agent 7 — Booking Guide ──────────────────────────────────────────────
 def booking_agent(specialist, city):
     return [
         f"🏥 Visit a hospital or clinic that has a {specialist} in {city}.",
@@ -488,20 +292,11 @@ def booking_agent(specialist, city):
     ]
 
 
-# ────────────────────────────────────────────────────────────────────────
-# Agent 9 — Map Agent
-# ────────────────────────────────────────────────────────────────────────
+# ── Agent 9 — Map Agent ───────────────────────────────────────────────────
 def map_agent(city, coords, hospitals=None):
     lat, lon = coords
     m = folium.Map(location=[lat, lon], zoom_start=13, tiles="OpenStreetMap")
-
-    # City center marker
-    folium.Marker(
-        [lat, lon],
-        popup=f"📍 {city} (search center)",
-        tooltip=city,
-        icon=folium.Icon(color="blue", icon="info-sign"),
-    ).add_to(m)
+    folium.Marker([lat, lon], popup=f"📍 {city} (search center)", tooltip=city, icon=folium.Icon(color="blue", icon="info-sign")).add_to(m)
 
     if hospitals:
         cluster = MarkerCluster(name="Hospitals & Clinics").add_to(m)
@@ -509,86 +304,47 @@ def map_agent(city, coords, hospitals=None):
             h_lat, h_lon = h.get("lat"), h.get("lon")
             if h_lat is None or h_lon is None:
                 continue
-            name = h.get("Name", "Hospital / Clinic")
-            url = h.get("URL", "")
-            precise = h.get("precise_location", False)
-            popup_html = f"<b>🏥 {name}</b><br>{'Approximate area' if not precise else 'Location'}"
+            name, url = h.get("Name", "Hospital / Clinic"), h.get("URL", "")
+            popup_html = f"<b>🏥 {name}</b><br>{'Location' if h.get('precise_location') else 'Approximate area'}"
             if url:
                 popup_html += f"<br><a href='{url}' target='_blank'>More info</a>"
-            folium.Marker(
-                [h_lat, h_lon],
-                popup=folium.Popup(popup_html, max_width=280),
-                tooltip=name,
-                icon=folium.Icon(color="red", icon="plus", prefix="fa"),
-            ).add_to(cluster)
-
+            folium.Marker([h_lat, h_lon], popup=folium.Popup(popup_html, max_width=280), tooltip=name,
+                          icon=folium.Icon(color="red", icon="plus", prefix="fa")).add_to(cluster)
     return m
 
 
-# ────────────────────────────────────────────────────────────────────────
-# AI comparison table renderer
-#
-# The comparison_chain LLM call is prompted to return a single self-contained
-# HTML <table>. Rendering it with st.markdown(..., unsafe_allow_html=True)
-# is unreliable because that routes the string through Streamlit's Markdown
-# parser first, which can mis-render indented/raw HTML. Instead we strip any
-# stray ```html code fences the model might add, wrap the table in its own
-# styled HTML document, and render it inside an iframe via components.html(),
-# which never touches the Markdown parser at all.
-# ────────────────────────────────────────────────────────────────────────
-def _strip_code_fence(text):
-    text = text.strip()
-    text = re.sub(r"^```(?:html)?\s*", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\s*```$", "", text)
-    return text.strip()
-
-
+# ── AI comparison table renderer ─────────────────────────────────────────
+# The LLM returns a single HTML <table>. It's rendered inside an iframe via
+# components.html() instead of st.markdown(unsafe_allow_html=True), since the
+# latter routes the string through Streamlit's Markdown parser first and can
+# mis-render raw/indented HTML.
 def render_ai_comparison_table(comparison_html):
-    table_html = _strip_code_fence(comparison_html)
-    # Basic safety: strip any script tags the model might have added.
+    table_html = re.sub(r"^```(?:html)?\s*|\s*```$", "", comparison_html.strip(), flags=re.IGNORECASE)
     table_html = re.sub(r"<script.*?>.*?</script>", "", table_html, flags=re.IGNORECASE | re.DOTALL)
-
-    doc = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8">
-<style>
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 * {{ box-sizing: border-box; }}
 body {{ margin: 0; padding: 0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: transparent; }}
 .compare-table-wrap {{ overflow-x: auto; border-radius: 12px; border: 1px solid #1f3b3a; }}
 table {{ border-collapse: collapse; width: 100%; font-size: 0.92rem; background: #101a24; }}
-table th {{
-    background: linear-gradient(120deg, #0e7490, #0f766e);
-    color: white; text-align: left; padding: 10px 12px;
-}}
-table td {{
-    padding: 10px 12px; border-bottom: 1px solid #1f2c38;
-    vertical-align: top; color: #dbe4ea;
-}}
+table th {{ background: linear-gradient(120deg, #0e7490, #0f766e); color: white; text-align: left; padding: 10px 12px; }}
+table td {{ padding: 10px 12px; border-bottom: 1px solid #1f2c38; vertical-align: top; color: #dbe4ea; }}
 table tr:nth-child(even) td {{ background: #16212c; }}
 table tr:hover td {{ background: #1a2f2c; }}
 table a {{ color: #5eead4; text-decoration: none; font-weight: 600; }}
-</style></head>
-<body>
-<div class="compare-table-wrap">{table_html}</div>
-</body></html>"""
-    return doc
+</style></head><body><div class="compare-table-wrap">{table_html}</div></body></html>"""
 
 
 def html_table_to_plain_text(html_str):
-    """Flatten the AI's HTML comparison table into readable plain text,
-    for use in the downloadable PDF report."""
+    """Flatten the AI's HTML comparison table into readable plain text for the PDF report."""
     text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", html_str, flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r"</tr\s*>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"</t[dh]\s*>", "  |  ", text, flags=re.IGNORECASE)
-    text = re.sub(r"<[^>]+>", "", text)
-    text = html_lib.unescape(text)
+    text = html_lib.unescape(re.sub(r"<[^>]+>", "", text))
     text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n\s*\n+", "\n", text)
-    return text.strip()
+    return re.sub(r"\n\s*\n+", "\n", text).strip()
 
 
-# ────────────────────────────────────────────────────────────────────────
-# Agent 10 — PDF Export
-# ────────────────────────────────────────────────────────────────────────
+# ── Agent 10 — PDF Export ─────────────────────────────────────────────────
 def export_pdf(text):
     from reportlab.platypus import SimpleDocTemplate, Paragraph
     from reportlab.lib.styles import getSampleStyleSheet
@@ -605,30 +361,23 @@ def export_pdf(text):
     return buffer
 
 
-# ────────────────────────────────────────────────────────────────────────
+# ══════════════════════════════════════════════════════════════════════════
 # Main UI — Tabs
-# ────────────────────────────────────────────────────────────────────────
+# ══════════════════════════════════════════════════════════════════════════
 tab1, tab2 = st.tabs(["🔎 Find & Compare", "🤖 Ask the Agent Directly"])
 
 # ---- Tab 1: guided step-by-step pipeline -------------------------------
 with tab1:
-    st.markdown('<div class="section-card">', unsafe_allow_html=True)
-    with st.form("search_form"):
-        col1, col2 = st.columns(2)
-        with col1:
-            symptom = st.text_input("🤒 Symptom", placeholder="e.g. chest pain, headache, fever")
-        with col2:
-            city = st.text_input("📍 City", placeholder="e.g. Delhi")
-        budget = st.text_input("💰 Budget (optional, ₹)", placeholder="e.g. 1000")
-        submitted = st.form_submit_button("Find Doctors", type="primary", disabled=not keys_ready)
-    st.markdown('</div>', unsafe_allow_html=True)
+    with card():
+        with st.form("search_form"):
+            col1, col2 = st.columns(2)
+            symptom = col1.text_input("🤒 Symptom", placeholder="e.g. chest pain, headache, fever")
+            city = col2.text_input("📍 City", placeholder="e.g. Delhi")
+            budget = st.text_input("💰 Budget (optional, ₹)", placeholder="e.g. 1000")
+            submitted = st.form_submit_button("Find Doctors", type="primary", disabled=not keys_ready)
 
-    # ── Run the pipeline on submit and cache the results in session_state ──
-    #
-    # Streamlit reruns the whole script on every widget interaction. Stashing
-    # the computed results in st.session_state means they're re-rendered from
-    # there on every rerun, regardless of which widget triggered it, and the
-    # (slow, paid) LLM/search calls only run again on an actual new search.
+    # Results are cached in session_state so they survive reruns triggered by
+    # other widgets, and the (slow, paid) LLM/search calls only run on a new search.
     if submitted:
         if not symptom or not city:
             st.warning("Please enter at least a symptom and a city.")
@@ -650,7 +399,6 @@ with tab1:
                 st.session_state.pop("tab1_results", None)
             else:
                 df = pd.DataFrame(results)
-
                 located_hospitals = None
                 if coords:
                     with st.spinner("Locating hospitals on the map..."):
@@ -658,109 +406,76 @@ with tab1:
 
                 with st.spinner("Comparing hospitals..."):
                     comparison = comparison_agent(df, comparison_chain)
-
                 with st.spinner("Generating final recommendation..."):
-                    recommendation = recommendation_agent(
-                        comparison, budget or "Not specified", specialist, recommendation_chain
-                    )
+                    recommendation = recommendation_agent(comparison, budget or "Not specified", specialist, recommendation_chain)
 
                 st.session_state.tab1_results = {
-                    "df": df,
-                    "coords": coords,
-                    "located_hospitals": located_hospitals,
-                    "specialist": specialist,
-                    "city": query["city"],
-                    "comparison": comparison,
-                    "recommendation": recommendation,
+                    "df": df, "coords": coords, "located_hospitals": located_hospitals,
+                    "specialist": specialist, "city": query["city"],
+                    "comparison": comparison, "recommendation": recommendation,
                 }
     elif not keys_ready:
         st.caption("Fill in your API keys in the sidebar, then this form will unlock.")
 
-    # ── Render whatever the last successful search produced ──
+    # Render whatever the last successful search produced
     data = st.session_state.get("tab1_results")
     if data:
         df = data["df"]
-
         st.success(f"✅ Recommended Specialist: **{data['specialist']}**")
 
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.subheader("🏥 Search Results")
-        st.dataframe(df[["Name", "Rating", "Address", "URL"]], use_container_width=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+        with card():
+            st.subheader("🏥 Search Results")
+            st.dataframe(df[["Name", "Rating", "Address", "URL"]], use_container_width=True)
 
-        # ---- Map: hospitals geocoded & plotted on a folium map ----
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.subheader("🗺️ Hospital / Clinic Map")
-        if data["coords"]:
-            m = map_agent(data["city"], data["coords"], data["located_hospitals"])
-            components.html(m._repr_html_(), height=450)
-            st.caption(
-                "📍 Markers with a precise address are geocoded from the hospital name; "
-                "others are placed approximately within the searched city since an exact "
-                "street address wasn't available from the search results."
-            )
-        else:
-            st.warning("Couldn't determine coordinates for this city, so the map can't be shown.")
-        st.markdown('</div>', unsafe_allow_html=True)
+        with card():
+            st.subheader("🗺️ Hospital / Clinic Map")
+            if data["coords"]:
+                m = map_agent(data["city"], data["coords"], data["located_hospitals"])
+                components.html(m._repr_html_(), height=450)
+                st.caption(
+                    "📍 Markers with a precise address are geocoded from the hospital name; "
+                    "others are placed approximately within the searched city since an exact "
+                    "street address wasn't available from the search results."
+                )
+            else:
+                st.warning("Couldn't determine coordinates for this city, so the map can't be shown.")
 
-        # ---- AI Comparison table (HTML, generated by the LLM) ----
-        # Rendered inside an iframe via components.html so it can never be
-        # misinterpreted by Streamlit's Markdown parser (see the note above
-        # render_ai_comparison_table).
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.subheader("🧠 AI Comparison Table")
-        table_height = min(160 + 70 * len(df), 620)
-        components.html(render_ai_comparison_table(data["comparison"]), height=table_height, scrolling=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+        with card():
+            st.subheader("🧠 AI Comparison Table")
+            table_height = min(160 + 70 * len(df), 620)
+            components.html(render_ai_comparison_table(data["comparison"]), height=table_height, scrolling=True)
 
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.subheader("⭐ Final Recommendation")
-        st.markdown(data["recommendation"])
-        st.markdown('</div>', unsafe_allow_html=True)
+        with card():
+            st.subheader("⭐ Final Recommendation")
+            st.markdown(data["recommendation"])
 
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.subheader("📅 Booking Guide")
-        for step in booking_agent(data["specialist"], data["city"]):
-            st.markdown(f'<div class="booking-step">{step}</div>', unsafe_allow_html=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+        with card():
+            st.subheader("📅 Booking Guide")
+            for step in booking_agent(data["specialist"], data["city"]):
+                st.markdown(f'<div class="booking-step">{step}</div>', unsafe_allow_html=True)
 
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.subheader("📄 Export Report")
-        report_text = (
-            html_table_to_plain_text(data["comparison"])
-            + "\n\nFinal Recommendation:\n"
-            + data["recommendation"]
-        )
-        pdf_buffer = export_pdf(report_text)
-        st.download_button(
-            "Download Report as PDF",
-            data=pdf_buffer,
-            file_name="Healthcare_Report.pdf",
-            mime="application/pdf",
-        )
-        st.markdown('</div>', unsafe_allow_html=True)
+        with card():
+            st.subheader("📄 Export Report")
+            report_text = html_table_to_plain_text(data["comparison"]) + "\n\nFinal Recommendation:\n" + data["recommendation"]
+            pdf_buffer = export_pdf(report_text)
+            st.download_button("Download Report as PDF", data=pdf_buffer, file_name="Healthcare_Report.pdf", mime="application/pdf")
 
 # ---- Tab 2: free-form autonomous tool-using agent ----------------------
 with tab2:
-    st.markdown('<div class="section-card">', unsafe_allow_html=True)
-    st.caption("The agent decides on its own when to search and when to compare — no fixed step order.")
-    user_query = st.text_area(
-        "Ask the assistant",
-        placeholder="e.g. Find and compare the best Cardiologist hospitals in Mumbai.",
-    )
-    ask = st.button("Ask Agent", type="primary", disabled=not keys_ready)
-    if ask:
-        if not user_query.strip():
-            st.warning("Type a question first.")
-        else:
-            with st.spinner("Agent is thinking, searching, and comparing..."):
-                agent = build_tool_agent(gemini_key, tavily_key)
-                response = agent.invoke({"messages": [{"role": "user", "content": user_query}]})
-                final_message = response["messages"][-1]
-            st.markdown(extract_text(final_message.content))
-    elif not keys_ready:
-        st.caption("Fill in your API keys in the sidebar, then this box will unlock.")
-    st.markdown('</div>', unsafe_allow_html=True)
+    with card():
+        st.caption("The agent decides on its own when to search and when to compare — no fixed step order.")
+        user_query = st.text_area("Ask the assistant", placeholder="e.g. Find and compare the best Cardiologist hospitals in Mumbai.")
+        ask = st.button("Ask Agent", type="primary", disabled=not keys_ready)
+        if ask:
+            if not user_query.strip():
+                st.warning("Type a question first.")
+            else:
+                with st.spinner("Agent is thinking, searching, and comparing..."):
+                    agent = build_tool_agent(gemini_key, tavily_key)
+                    response = agent.invoke({"messages": [{"role": "user", "content": user_query}]})
+                st.markdown(extract_text(response["messages"][-1].content))
+        elif not keys_ready:
+            st.caption("Fill in your API keys in the sidebar, then this box will unlock.")
 
 st.divider()
 st.caption("⚠️ This project is for educational purposes only and does not constitute medical advice.")
