@@ -1,4 +1,3 @@
-
 import os
 import io
 import random
@@ -19,60 +18,79 @@ st.set_page_config(page_title="Medical Doctor Finder", page_icon="🏥", layout=
 # ────────────────────────────────────────────────────────────────────────
 st.markdown("""
 <style>
-/* App background */
+/* App background — darker theme */
 .stApp {
-    background: linear-gradient(160deg, #eaf6fb 0%, #f4fbf7 45%, #eef7f0 100%);
+    background: linear-gradient(160deg, #0b1220 0%, #0f2027 45%, #10221f 100%);
     background-attachment: fixed;
+}
+
+/* Make sure all default text is readable on the dark background */
+.stApp, .stApp p, .stApp li, .stApp span, .stApp label,
+.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5,
+.stApp .stMarkdown, .stApp .stCaption, .stApp [data-testid="stWidgetLabel"] p,
+.stApp [data-testid="stMarkdownContainer"] {
+    color: #e6edf3;
 }
 
 /* Sidebar */
 section[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #0f766e 0%, #115e59 100%);
+    background: linear-gradient(180deg, #0a3d3a 0%, #08211f 100%);
 }
 section[data-testid="stSidebar"] * {
     color: #ecfeff !important;
 }
 section[data-testid="stSidebar"] input {
-    color: #0f172a !important;
-    background-color: #f0fdfa !important;
+    color: #f0fdfa !important;
+    background-color: #0f2e2b !important;
+    border: 1px solid #14b8a6 !important;
+}
+
+/* Text inputs / text areas in the main body */
+.stApp input, .stApp textarea {
+    background-color: #14202b !important;
+    color: #f1f5f9 !important;
+    border: 1px solid #2b3b4b !important;
 }
 
 /* Hero banner */
 .hero-banner {
-    background: linear-gradient(120deg, #0ea5e9 0%, #14b8a6 100%);
+    background: linear-gradient(120deg, #0e7490 0%, #0f766e 100%);
     padding: 28px 32px;
     border-radius: 18px;
     color: white;
     margin-bottom: 22px;
-    box-shadow: 0 8px 24px rgba(14,165,233,0.25);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
 }
 .hero-banner h1 {
     margin: 0 0 6px 0;
     font-size: 2rem;
+    color: white;
 }
 .hero-banner p {
     margin: 0;
     opacity: 0.95;
     font-size: 1rem;
+    color: white;
 }
 
 /* Section cards */
 .section-card {
-    background: rgba(255,255,255,0.85);
-    border: 1px solid #e2e8f0;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.10);
     border-radius: 16px;
     padding: 22px 24px;
     margin-bottom: 20px;
-    box-shadow: 0 4px 14px rgba(15,23,42,0.06);
+    box-shadow: 0 4px 18px rgba(0,0,0,0.35);
 }
 .section-card h3, .section-card h2 {
     margin-top: 0;
+    color: #e6edf3;
 }
 
 /* Buttons */
 .stButton>button, .stFormSubmitButton>button {
     border-radius: 10px;
-    background: linear-gradient(120deg, #0ea5e9, #14b8a6);
+    background: linear-gradient(120deg, #0e7490, #0f766e);
     color: white;
     border: none;
     font-weight: 600;
@@ -88,22 +106,23 @@ section[data-testid="stSidebar"] input {
 .stTabs [data-baseweb="tab"] {
     font-weight: 600;
     font-size: 1.02rem;
+    color: #e6edf3;
 }
 
 /* Comparison HTML table */
 .compare-table-wrap {
     overflow-x: auto;
     border-radius: 12px;
-    border: 1px solid #dbeafe;
+    border: 1px solid #1f3b3a;
 }
 table.compare-table {
     border-collapse: collapse;
     width: 100%;
     font-size: 0.93rem;
-    background: white;
+    background: #101a24;
 }
 table.compare-table th {
-    background: linear-gradient(120deg, #0ea5e9, #14b8a6);
+    background: linear-gradient(120deg, #0e7490, #0f766e);
     color: white;
     text-align: left;
     padding: 10px 12px;
@@ -112,29 +131,36 @@ table.compare-table th {
 }
 table.compare-table td {
     padding: 10px 12px;
-    border-bottom: 1px solid #eef2f7;
+    border-bottom: 1px solid #1f2c38;
     vertical-align: top;
+    color: #dbe4ea;
 }
 table.compare-table tr:nth-child(even) td {
-    background: #f8fbfd;
+    background: #16212c;
 }
 table.compare-table tr:hover td {
-    background: #eafaf5;
+    background: #1a2f2c;
 }
 table.compare-table a {
-    color: #0ea5e9;
+    color: #5eead4;
     text-decoration: none;
     font-weight: 600;
 }
 
 /* Booking steps */
 .booking-step {
-    background: white;
+    background: rgba(255,255,255,0.05);
     border-left: 4px solid #14b8a6;
     border-radius: 8px;
     padding: 10px 14px;
     margin-bottom: 8px;
-    box-shadow: 0 2px 6px rgba(15,23,42,0.05);
+    color: #dbe4ea;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+}
+
+/* Alert boxes (success/warning/error/info) stay legible on dark bg */
+.stAlert p {
+    color: inherit;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -233,13 +259,43 @@ def symptom_agent(symptom):
 
 
 # ────────────────────────────────────────────────────────────────────────
+# Fallback coordinates for common Indian cities, used only when live
+# geocoding (Nominatim) is unavailable/rate-limited/blocked, so the map
+# still has something reasonable to center on.
+# ────────────────────────────────────────────────────────────────────────
+CITY_FALLBACK_COORDS = {
+    "delhi": (28.6139, 77.2090), "new delhi": (28.6139, 77.2090),
+    "mumbai": (19.0760, 72.8777), "bangalore": (12.9716, 77.5946),
+    "bengaluru": (12.9716, 77.5946), "chennai": (13.0827, 80.2707),
+    "kolkata": (22.5726, 88.3639), "hyderabad": (17.3850, 78.4867),
+    "pune": (18.5204, 73.8567), "ahmedabad": (23.0225, 72.5714),
+    "jaipur": (26.9124, 75.7873), "lucknow": (26.8467, 80.9462),
+    "surat": (21.1702, 72.8311), "kanpur": (26.4499, 80.3319),
+    "nagpur": (21.1458, 79.0882), "indore": (22.7196, 75.8577),
+    "bhopal": (23.2599, 77.4126), "patna": (25.5941, 85.1376),
+    "chandigarh": (30.7333, 76.7794), "gurugram": (28.4595, 77.0266),
+    "gurgaon": (28.4595, 77.0266), "noida": (28.5355, 77.3910),
+}
+
+
+# ────────────────────────────────────────────────────────────────────────
 # Agent 3 — Search / Places Agent (Tavily)
 # ────────────────────────────────────────────────────────────────────────
 def places_agent(specialist, city, tavily_client, geolocator_tuple):
+    """Search hospitals/doctors via Tavily. Geocoding the city is used only
+    to center the map — if it fails (network hiccup, Nominatim rate limit,
+    etc.) the search results are still returned so the user isn't blocked."""
     geolocator, geocode = geolocator_tuple
-    location = geocode(city)
-    if not location:
-        return [], None
+
+    try:
+        location = geocode(city)
+    except Exception:
+        location = None
+
+    if location:
+        coords = (location.latitude, location.longitude)
+    else:
+        coords = CITY_FALLBACK_COORDS.get(city.lower().strip())
 
     query = f"Best {specialist} hospitals and doctors in {city}"
     response = tavily_client.search(query=query, max_results=5)
@@ -253,7 +309,7 @@ def places_agent(specialist, city, tavily_client, geolocator_tuple):
             "URL": item.get("url", ""),
             "Content": item.get("content", ""),
         })
-    return results, (location.latitude, location.longitude)
+    return results, coords
 
 
 def geocode_hospitals(results, city, city_coords, geolocator_tuple):
