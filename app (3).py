@@ -135,6 +135,25 @@ MEDICAL_KEYWORDS = (
 IRRELEVANT_DOMAINS = ("dictionary.com", "merriam-webster.com", "cambridge.org", "bestbuy.com", "wikipedia.org", "thesaurus.com")
 
 
+def _tavily_search_with_retry(tavily_client, query, max_results=10, search_depth="advanced", attempts=3):
+    """Cloud containers sometimes serve the app's very first outbound request
+    before their network stack (DNS/TLS) has fully warmed up, which raises a
+    transient requests.exceptions.ConnectionError. Retrying a couple of times
+    with a short backoff clears this without the user ever seeing an error."""
+    import time
+    from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout
+
+    last_error = None
+    for attempt in range(attempts):
+        try:
+            return tavily_client.search(query=query, max_results=max_results, search_depth=search_depth)
+        except (RequestsConnectionError, Timeout) as exc:
+            last_error = exc
+            if attempt < attempts - 1:
+                time.sleep(1.5 * (attempt + 1))  # 1.5s, 3s, ... simple backoff
+    raise last_error
+
+
 def places_agent(specialist, city, tavily_client, geolocator_tuple):
     """Search hospitals/doctors via Tavily. Geocoding is only used to center the
     map — if it fails, search results are still returned so the user isn't blocked."""
@@ -146,7 +165,7 @@ def places_agent(specialist, city, tavily_client, geolocator_tuple):
     coords = (location.latitude, location.longitude) if location else CITY_FALLBACK_COORDS.get(city.lower().strip())
 
     query = f'"{specialist}" doctor hospital clinic appointment {city} India'
-    response = tavily_client.search(query=query, max_results=10, search_depth="advanced")
+    response = _tavily_search_with_retry(tavily_client, query)
 
     def is_relevant(item):
         title = (item.get("title") or "").lower()
@@ -392,9 +411,16 @@ with tab1:
             specialist = symptom_agent(query["symptom"])
 
             with st.spinner("Searching nearby hospitals and doctors..."):
-                results, coords = places_agent(specialist, query["city"], tavily_client, geolocator_tuple)
+                try:
+                    results, coords = places_agent(specialist, query["city"], tavily_client, geolocator_tuple)
+                except Exception as exc:
+                    st.error(f"⚠️ Couldn't reach the search service — please try again in a moment. ({exc})")
+                    st.session_state.pop("tab1_results", None)
+                    results, coords = None, None
 
-            if not results:
+            if results is None:
+                pass
+            elif not results:
                 st.error("❌ No hospitals found — check the city name and try again.")
                 st.session_state.pop("tab1_results", None)
             else:
