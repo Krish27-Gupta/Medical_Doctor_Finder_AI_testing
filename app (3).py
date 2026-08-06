@@ -1,6 +1,8 @@
 import os
 import io
+import re
 import random
+import html as html_lib
 
 import streamlit as st
 import pandas as pd
@@ -487,46 +489,78 @@ def map_agent(city, coords, hospitals=None):
 
 # ────────────────────────────────────────────────────────────────────────
 # HTML comparison table builder
+#
+# NOTE: this used to be rendered with st.markdown(..., unsafe_allow_html=True).
+# That routes the string through a Markdown parser first, and two things
+# broke it intermittently: (1) any line with 4+ leading spaces gets treated
+# as an indented Markdown *code block*, so the raw tags print as text
+# instead of rendering; (2) raw, un-escaped scraped text from search results
+# sometimes contains stray newlines/HTML-ish characters that split tags
+# across "paragraphs" mid-table. Both explain the "sometimes it renders,
+# sometimes I just see the tag text" behaviour.
+#
+# Fix: escape every dynamic value, collapse all whitespace/newlines inside
+# the snippet text to single spaces, and render the whole thing as a single
+# self-contained HTML document inside an iframe via components.html(), which
+# never touches the Markdown parser at all.
 # ────────────────────────────────────────────────────────────────────────
+def _clean_text(value, max_len=None):
+    text = re.sub(r"\s+", " ", str(value)).strip()
+    if max_len and len(text) > max_len:
+        text = text[:max_len].rstrip() + "…"
+    return html_lib.escape(text)
+
+
 def build_html_comparison_table(df):
     rows_html = []
     for _, row in df.iterrows():
-        name = row.get("Name", "N/A")
-        rating = row.get("Rating", "N/A")
-        address = row.get("Address", "N/A")
-        url = row.get("URL", "")
-        snippet = str(row.get("Content", ""))[:160].strip()
-        if len(str(row.get("Content", ""))) > 160:
-            snippet += "…"
-        link_html = f"<a href='{url}' target='_blank'>Visit page ↗</a>" if url else "—"
-        rows_html.append(f"""
-        <tr>
-            <td>{name}</td>
-            <td>{rating}</td>
-            <td>{address}</td>
-            <td>{snippet}</td>
-            <td>{link_html}</td>
-        </tr>""")
+        name = _clean_text(row.get("Name", "N/A"))
+        rating = _clean_text(row.get("Rating", "N/A"))
+        address = _clean_text(row.get("Address", "N/A"))
+        url_raw = str(row.get("URL", "") or "").strip()
+        snippet = _clean_text(row.get("Content", ""), max_len=160)
 
-    table_html = f"""
-    <div class="compare-table-wrap">
-    <table class="compare-table">
-        <thead>
-            <tr>
-                <th>Hospital / Doctor</th>
-                <th>Rating</th>
-                <th>City</th>
-                <th>Summary</th>
-                <th>Link</th>
-            </tr>
-        </thead>
-        <tbody>
-            {''.join(rows_html)}
-        </tbody>
-    </table>
-    </div>
-    """
-    return table_html
+        if url_raw:
+            url_safe = html_lib.escape(url_raw, quote=True)
+            link_html = f'<a href="{url_safe}" target="_blank" rel="noopener noreferrer">Visit page ↗</a>'
+        else:
+            link_html = "—"
+
+        rows_html.append(
+            f"<tr><td>{name}</td><td>{rating}</td><td>{address}</td>"
+            f"<td>{snippet}</td><td>{link_html}</td></tr>"
+        )
+
+    rows_joined = "".join(rows_html)
+
+    doc = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+* {{ box-sizing: border-box; }}
+body {{ margin: 0; padding: 0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: transparent; }}
+.compare-table-wrap {{ overflow-x: auto; border-radius: 12px; border: 1px solid #1f3b3a; }}
+table.compare-table {{ border-collapse: collapse; width: 100%; font-size: 0.92rem; background: #101a24; }}
+table.compare-table th {{
+    background: linear-gradient(120deg, #0e7490, #0f766e);
+    color: white; text-align: left; padding: 10px 12px;
+}}
+table.compare-table td {{
+    padding: 10px 12px; border-bottom: 1px solid #1f2c38;
+    vertical-align: top; color: #dbe4ea;
+}}
+table.compare-table tr:nth-child(even) td {{ background: #16212c; }}
+table.compare-table tr:hover td {{ background: #1a2f2c; }}
+table.compare-table a {{ color: #5eead4; text-decoration: none; font-weight: 600; }}
+</style></head>
+<body>
+<div class="compare-table-wrap">
+<table class="compare-table">
+<thead><tr><th>Hospital / Doctor</th><th>Rating</th><th>City</th><th>Summary</th><th>Link</th></tr></thead>
+<tbody>{rows_joined}</tbody>
+</table>
+</div>
+</body></html>"""
+    return doc
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -610,9 +644,13 @@ with tab1:
                 st.markdown('</div>', unsafe_allow_html=True)
 
                 # ---- Comparison table (HTML) ----
+                # Rendered inside an iframe via components.html so it can
+                # never be misinterpreted by Streamlit's Markdown parser
+                # (see the note above build_html_comparison_table).
                 st.markdown('<div class="section-card">', unsafe_allow_html=True)
                 st.subheader("📊 Comparison Table")
-                st.markdown(build_html_comparison_table(df), unsafe_allow_html=True)
+                table_height = min(140 + 68 * len(df), 620)
+                components.html(build_html_comparison_table(df), height=table_height, scrolling=True)
                 st.markdown('</div>', unsafe_allow_html=True)
 
                 with st.spinner("Comparing hospitals..."):
