@@ -381,47 +381,31 @@ def build_chains(llm):
     from langchain_core.runnables import RunnableLambda
 
     comparison_prompt = ChatPromptTemplate.from_template("""
-Compare these hospitals and doctors.
+You are comparing hospitals/doctors for a patient, using only the data below.
 
 {hospitals_table}
 
-Return:
-- Best Hospital
-- Comparison Table
-- Advantages
-- Disadvantages
-- Recommendation
+Return ONLY a single self-contained HTML <table> — no markdown, no ```html code
+fences, no commentary before or after it. Structure it as:
 
-Only use the provided information.
+<table>
+<thead><tr><th>Hospital / Doctor</th><th>Rating</th><th>Estimated Cost</th><th>Advantages</th><th>Disadvantages</th><th>Verdict</th></tr></thead>
+<tbody>
+... one <tr> per hospital/doctor ...
+</tbody>
+</table>
+
+In the "Verdict" cell of the single best overall option, prepend "⭐ Best Choice — ".
+Keep every cell's text concise (1-2 short sentences max). Only use the provided
+information; do not invent hospitals, ratings, or costs that aren't given.
 """)
     comparison_chain = comparison_prompt | llm | RunnableLambda(lambda msg: extract_text(msg.content))
 
-    recommendation_prompt = ChatPromptTemplate.from_template("""
-Healthcare Report
-
-{report}
-
-Budget: ₹{budget}
-
-Specialist: {specialist}
-
-Recommend the best hospital.
-
-Mention affordability.
-
-Add a disclaimer that this is not professional medical advice.
-""")
-    recommendation_chain = recommendation_prompt | llm | RunnableLambda(lambda msg: extract_text(msg.content))
-
-    return comparison_chain, recommendation_chain
+    return comparison_chain
 
 
 def comparison_agent(df, comparison_chain):
     return comparison_chain.invoke({"hospitals_table": df.to_markdown(index=False)})
-
-
-def recommendation_agent(report, budget, specialist, recommendation_chain):
-    return recommendation_chain.invoke({"report": report, "budget": budget, "specialist": specialist})
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -435,7 +419,7 @@ def build_tool_agent(_gemini_key, _tavily_key):
     llm = get_llm(_gemini_key)
     tavily_client = get_tavily_client(_tavily_key)
     geolocator_tuple = get_geolocator()
-    comparison_chain, _ = build_chains(llm)
+    comparison_chain = build_chains(llm)
 
     @tool
     def search_hospitals_tool(specialist: str, city: str) -> str:
@@ -518,50 +502,27 @@ def map_agent(city, coords, hospitals=None):
 
 
 # ────────────────────────────────────────────────────────────────────────
-# HTML comparison table builder
+# AI comparison table renderer
 #
-# NOTE: this used to be rendered with st.markdown(..., unsafe_allow_html=True).
-# That routes the string through a Markdown parser first, and two things
-# broke it intermittently: (1) any line with 4+ leading spaces gets treated
-# as an indented Markdown *code block*, so the raw tags print as text
-# instead of rendering; (2) raw, un-escaped scraped text from search results
-# sometimes contains stray newlines/HTML-ish characters that split tags
-# across "paragraphs" mid-table. Both explain the "sometimes it renders,
-# sometimes I just see the tag text" behaviour.
-#
-# Fix: escape every dynamic value, collapse all whitespace/newlines inside
-# the snippet text to single spaces, and render the whole thing as a single
-# self-contained HTML document inside an iframe via components.html(), which
-# never touches the Markdown parser at all.
+# The comparison_chain LLM call is prompted to return a single self-contained
+# HTML <table>. Rendering it with st.markdown(..., unsafe_allow_html=True)
+# is unreliable because that routes the string through Streamlit's Markdown
+# parser first, which can mis-render indented/raw HTML. Instead we strip any
+# stray ```html code fences the model might add, wrap the table in its own
+# styled HTML document, and render it inside an iframe via components.html(),
+# which never touches the Markdown parser at all.
 # ────────────────────────────────────────────────────────────────────────
-def _clean_text(value, max_len=None):
-    text = re.sub(r"\s+", " ", str(value)).strip()
-    if max_len and len(text) > max_len:
-        text = text[:max_len].rstrip() + "…"
-    return html_lib.escape(text)
+def _strip_code_fence(text):
+    text = text.strip()
+    text = re.sub(r"^```(?:html)?\s*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s*```$", "", text)
+    return text.strip()
 
 
-def build_html_comparison_table(df):
-    rows_html = []
-    for _, row in df.iterrows():
-        name = _clean_text(row.get("Name", "N/A"))
-        rating = _clean_text(row.get("Rating", "N/A"))
-        address = _clean_text(row.get("Address", "N/A"))
-        url_raw = str(row.get("URL", "") or "").strip()
-        snippet = _clean_text(row.get("Content", ""), max_len=160)
-
-        if url_raw:
-            url_safe = html_lib.escape(url_raw, quote=True)
-            link_html = f'<a href="{url_safe}" target="_blank" rel="noopener noreferrer">Visit page ↗</a>'
-        else:
-            link_html = "—"
-
-        rows_html.append(
-            f"<tr><td>{name}</td><td>{rating}</td><td>{address}</td>"
-            f"<td>{snippet}</td><td>{link_html}</td></tr>"
-        )
-
-    rows_joined = "".join(rows_html)
+def render_ai_comparison_table(comparison_html):
+    table_html = _strip_code_fence(comparison_html)
+    # Basic safety: strip any script tags the model might have added.
+    table_html = re.sub(r"<script.*?>.*?</script>", "", table_html, flags=re.IGNORECASE | re.DOTALL)
 
     doc = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8">
@@ -569,28 +530,36 @@ def build_html_comparison_table(df):
 * {{ box-sizing: border-box; }}
 body {{ margin: 0; padding: 0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: transparent; }}
 .compare-table-wrap {{ overflow-x: auto; border-radius: 12px; border: 1px solid #1f3b3a; }}
-table.compare-table {{ border-collapse: collapse; width: 100%; font-size: 0.92rem; background: #101a24; }}
-table.compare-table th {{
+table {{ border-collapse: collapse; width: 100%; font-size: 0.92rem; background: #101a24; }}
+table th {{
     background: linear-gradient(120deg, #0e7490, #0f766e);
     color: white; text-align: left; padding: 10px 12px;
 }}
-table.compare-table td {{
+table td {{
     padding: 10px 12px; border-bottom: 1px solid #1f2c38;
     vertical-align: top; color: #dbe4ea;
 }}
-table.compare-table tr:nth-child(even) td {{ background: #16212c; }}
-table.compare-table tr:hover td {{ background: #1a2f2c; }}
-table.compare-table a {{ color: #5eead4; text-decoration: none; font-weight: 600; }}
+table tr:nth-child(even) td {{ background: #16212c; }}
+table tr:hover td {{ background: #1a2f2c; }}
+table a {{ color: #5eead4; text-decoration: none; font-weight: 600; }}
 </style></head>
 <body>
-<div class="compare-table-wrap">
-<table class="compare-table">
-<thead><tr><th>Hospital / Doctor</th><th>Rating</th><th>City</th><th>Summary</th><th>Link</th></tr></thead>
-<tbody>{rows_joined}</tbody>
-</table>
-</div>
+<div class="compare-table-wrap">{table_html}</div>
 </body></html>"""
     return doc
+
+
+def html_table_to_plain_text(html_str):
+    """Flatten the AI's HTML comparison table into readable plain text,
+    for use in the downloadable PDF report."""
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", html_str, flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r"</tr\s*>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"</t[dh]\s*>", "  |  ", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html_lib.unescape(text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n", text)
+    return text.strip()
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -632,13 +601,8 @@ with tab1:
 
     # ── Run the pipeline on submit and cache the results in session_state ──
     #
-    # Streamlit reruns the whole script on every widget interaction. All of
-    # the results below used to live inside `if submitted:`, which is only
-    # True on the exact rerun triggered by clicking "Find Doctors" — so
-    # submitting the *Medicine Reminder* form further down (a separate
-    # widget) triggered its own rerun where `submitted` was False again,
-    # wiping out the map, comparison table, and recommendation. Stashing the
-    # computed results in st.session_state means they're re-rendered from
+    # Streamlit reruns the whole script on every widget interaction. Stashing
+    # the computed results in st.session_state means they're re-rendered from
     # there on every rerun, regardless of which widget triggered it, and the
     # (slow, paid) LLM/search calls only run again on an actual new search.
     if submitted:
@@ -649,7 +613,7 @@ with tab1:
             llm = get_llm(gemini_key)
             tavily_client = get_tavily_client(tavily_key)
             geolocator_tuple = get_geolocator()
-            comparison_chain, recommendation_chain = build_chains(llm)
+            comparison_chain = build_chains(llm)
 
             query = query_agent(symptom, city, budget)
             specialist = symptom_agent(query["symptom"])
@@ -671,11 +635,6 @@ with tab1:
                 with st.spinner("Comparing hospitals..."):
                     comparison = comparison_agent(df, comparison_chain)
 
-                with st.spinner("Generating recommendation..."):
-                    recommendation = recommendation_agent(
-                        comparison, budget or "Not specified", specialist, recommendation_chain
-                    )
-
                 st.session_state.tab1_results = {
                     "df": df,
                     "coords": coords,
@@ -683,7 +642,6 @@ with tab1:
                     "specialist": specialist,
                     "city": query["city"],
                     "comparison": comparison,
-                    "recommendation": recommendation,
                 }
     elif not keys_ready:
         st.caption("Fill in your API keys in the sidebar, then this form will unlock.")
@@ -715,24 +673,14 @@ with tab1:
             st.warning("Couldn't determine coordinates for this city, so the map can't be shown.")
         st.markdown('</div>', unsafe_allow_html=True)
 
-        # ---- Comparison table (HTML) ----
-        # Rendered inside an iframe via components.html so it can
-        # never be misinterpreted by Streamlit's Markdown parser
-        # (see the note above build_html_comparison_table).
+        # ---- AI Comparison table (HTML, generated by the LLM) ----
+        # Rendered inside an iframe via components.html so it can never be
+        # misinterpreted by Streamlit's Markdown parser (see the note above
+        # render_ai_comparison_table).
         st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.subheader("📊 Comparison Table")
-        table_height = min(140 + 68 * len(df), 620)
-        components.html(build_html_comparison_table(df), height=table_height, scrolling=True)
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.subheader("🧠 AI Comparison Summary")
-        st.markdown(data["comparison"])
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.subheader("⭐ Final Recommendation")
-        st.markdown(data["recommendation"])
+        st.subheader("🧠 AI Comparison Table")
+        table_height = min(160 + 70 * len(df), 620)
+        components.html(render_ai_comparison_table(data["comparison"]), height=table_height, scrolling=True)
         st.markdown('</div>', unsafe_allow_html=True)
 
         st.markdown('<div class="section-card">', unsafe_allow_html=True)
@@ -743,31 +691,13 @@ with tab1:
 
         st.markdown('<div class="section-card">', unsafe_allow_html=True)
         st.subheader("📄 Export Report")
-        pdf_buffer = export_pdf(data["recommendation"])
+        pdf_buffer = export_pdf(html_table_to_plain_text(data["comparison"]))
         st.download_button(
-            "Download Recommendation as PDF",
+            "Download Comparison as PDF",
             data=pdf_buffer,
             file_name="Healthcare_Report.pdf",
             mime="application/pdf",
         )
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        st.markdown('<div class="section-card">', unsafe_allow_html=True)
-        st.subheader("💊 Medicine Reminder (optional)")
-        with st.form("reminder_form"):
-            med_name = st.text_input("Medicine Name")
-            med_dosage = st.text_input("Dosage (e.g. 1 tablet)")
-            med_freq = st.text_input("Frequency (e.g. Morning & Night)")
-            reminder_submitted = st.form_submit_button("Set Reminder")
-        if reminder_submitted:
-            if med_name:
-                st.info(
-                    f"💊 **{med_name}** — {med_dosage or 'dosage not specified'}, "
-                    f"{med_freq or 'timing not specified'}.\n\n"
-                    "⚠️ Remember to take your medicine exactly as prescribed by your doctor."
-                )
-            else:
-                st.warning("Enter a medicine name to set a reminder.")
         st.markdown('</div>', unsafe_allow_html=True)
 
 # ---- Tab 2: free-form autonomous tool-using agent ----------------------
