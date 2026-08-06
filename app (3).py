@@ -401,11 +401,35 @@ information; do not invent hospitals, ratings, or costs that aren't given.
 """)
     comparison_chain = comparison_prompt | llm | RunnableLambda(lambda msg: extract_text(msg.content))
 
-    return comparison_chain
+    recommendation_prompt = ChatPromptTemplate.from_template("""
+Below is an HTML comparison table of hospitals/doctors for a patient.
+
+{comparison_table_html}
+
+Patient's budget: ₹{budget}
+Specialist needed: {specialist}
+
+Write a short final recommendation (3-5 sentences, plain text, no HTML, no
+markdown table) naming the single best hospital/doctor from the table above,
+explaining why in terms of its advantages/disadvantages and affordability
+versus the stated budget. End with one line stating this is not professional
+medical advice.
+""")
+    recommendation_chain = recommendation_prompt | llm | RunnableLambda(lambda msg: extract_text(msg.content))
+
+    return comparison_chain, recommendation_chain
 
 
 def comparison_agent(df, comparison_chain):
     return comparison_chain.invoke({"hospitals_table": df.to_markdown(index=False)})
+
+
+def recommendation_agent(comparison_html, budget, specialist, recommendation_chain):
+    return recommendation_chain.invoke({
+        "comparison_table_html": comparison_html,
+        "budget": budget,
+        "specialist": specialist,
+    })
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -419,7 +443,7 @@ def build_tool_agent(_gemini_key, _tavily_key):
     llm = get_llm(_gemini_key)
     tavily_client = get_tavily_client(_tavily_key)
     geolocator_tuple = get_geolocator()
-    comparison_chain = build_chains(llm)
+    comparison_chain, _ = build_chains(llm)
 
     @tool
     def search_hospitals_tool(specialist: str, city: str) -> str:
@@ -613,7 +637,7 @@ with tab1:
             llm = get_llm(gemini_key)
             tavily_client = get_tavily_client(tavily_key)
             geolocator_tuple = get_geolocator()
-            comparison_chain = build_chains(llm)
+            comparison_chain, recommendation_chain = build_chains(llm)
 
             query = query_agent(symptom, city, budget)
             specialist = symptom_agent(query["symptom"])
@@ -635,6 +659,11 @@ with tab1:
                 with st.spinner("Comparing hospitals..."):
                     comparison = comparison_agent(df, comparison_chain)
 
+                with st.spinner("Generating final recommendation..."):
+                    recommendation = recommendation_agent(
+                        comparison, budget or "Not specified", specialist, recommendation_chain
+                    )
+
                 st.session_state.tab1_results = {
                     "df": df,
                     "coords": coords,
@@ -642,6 +671,7 @@ with tab1:
                     "specialist": specialist,
                     "city": query["city"],
                     "comparison": comparison,
+                    "recommendation": recommendation,
                 }
     elif not keys_ready:
         st.caption("Fill in your API keys in the sidebar, then this form will unlock.")
@@ -684,6 +714,11 @@ with tab1:
         st.markdown('</div>', unsafe_allow_html=True)
 
         st.markdown('<div class="section-card">', unsafe_allow_html=True)
+        st.subheader("⭐ Final Recommendation")
+        st.markdown(data["recommendation"])
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown('<div class="section-card">', unsafe_allow_html=True)
         st.subheader("📅 Booking Guide")
         for step in booking_agent(data["specialist"], data["city"]):
             st.markdown(f'<div class="booking-step">{step}</div>', unsafe_allow_html=True)
@@ -691,9 +726,14 @@ with tab1:
 
         st.markdown('<div class="section-card">', unsafe_allow_html=True)
         st.subheader("📄 Export Report")
-        pdf_buffer = export_pdf(html_table_to_plain_text(data["comparison"]))
+        report_text = (
+            html_table_to_plain_text(data["comparison"])
+            + "\n\nFinal Recommendation:\n"
+            + data["recommendation"]
+        )
+        pdf_buffer = export_pdf(report_text)
         st.download_button(
-            "Download Comparison as PDF",
+            "Download Report as PDF",
             data=pdf_buffer,
             file_name="Healthcare_Report.pdf",
             mime="application/pdf",
