@@ -223,13 +223,17 @@ Return ONLY a single self-contained HTML <table> — no markdown, no ```html cod
 fences, no commentary before or after it. Structure it as:
 
 <table>
-<thead><tr><th>Hospital / Doctor</th><th>Rating</th><th>Estimated Cost</th><th>Advantages</th><th>Disadvantages</th><th>Verdict</th></tr></thead>
+<thead><tr><th>Hospital / Doctor</th><th>Rating</th><th>Estimated Cost</th><th>Advantages</th><th>Disadvantages</th><th>Verdict</th><th>Appointment</th></tr></thead>
 <tbody>
 ... one <tr> per hospital/doctor ...
 </tbody>
 </table>
 
 In the "Verdict" cell of the single best overall option, prepend "⭐ Best Choice — ".
+For the "Appointment" cell, output exactly this HTML using that row's URL value
+from the data above (do not invent or modify the URL, and leave the cell blank
+if no URL is given for that row): <a href="URL_HERE" target="_blank"
+rel="noopener noreferrer">Book Appointment</a>
 Keep every cell's text concise (1-2 short sentences max). Only use the provided
 information; do not invent hospitals, ratings, or costs that aren't given.
 """)
@@ -358,6 +362,8 @@ def html_table_to_plain_text(html_str):
     text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", html_str, flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r"</tr\s*>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"</t[dh]\s*>", "  |  ", text, flags=re.IGNORECASE)
+    # Keep the appointment URL visible in the plain-text report instead of losing it when tags are stripped.
+    text = re.sub(r'<a\s+[^>]*href="([^"]*)"[^>]*>(.*?)</a>', r"\2 (\1)", text, flags=re.IGNORECASE | re.DOTALL)
     text = html_lib.unescape(re.sub(r"<[^>]+>", "", text))
     text = re.sub(r"[ \t]+", " ", text)
     return re.sub(r"\n\s*\n+", "\n", text).strip()
