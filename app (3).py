@@ -1,5 +1,6 @@
 import io
 import re
+import time
 import random
 import html as html_lib
 from contextlib import contextmanager
@@ -63,11 +64,24 @@ if not keys_ready:
     st.info("👈 Enter your Gemini and Tavily API keys in the sidebar to get started.")
 
 
+# ── Gemini model config ──────────────────────────────────────────────────
+# FIX: change this if AI Studio → Usage / Rate limits shows no quota for it.
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+# Pause between back-to-back LLM calls so per-minute request limits aren't hit.
+LLM_CALL_GAP_SECONDS = 4
+
+
 # ── Lazy resources (need API keys / are heavy) ──────────────────────────
 @st.cache_resource(show_spinner=False)
 def get_llm(_gemini_key):
     from langchain_google_genai import ChatGoogleGenerativeAI
-    return ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", google_api_key=_gemini_key)
+    # FIX: max_retries enables automatic backoff on 429 (per-minute limits).
+    return ChatGoogleGenerativeAI(
+        model=GEMINI_MODEL,
+        google_api_key=_gemini_key,
+        max_retries=6,
+        timeout=90,
+    )
 
 
 @st.cache_resource(show_spinner=False)
@@ -91,6 +105,32 @@ def extract_text(content):
     if isinstance(content, list):
         return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
     return str(content)
+
+
+def is_rate_limit_error(exc):
+    """True if the exception (or its cause) looks like a Gemini 429 / quota error."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        text = f"{type(exc).__name__} {exc}".lower()
+        if any(k in text for k in ("429", "ratelimit", "rate limit", "quota", "resource_exhausted", "resource exhausted")):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def show_llm_error(exc):
+    """Friendly message instead of crashing the whole app."""
+    if is_rate_limit_error(exc):
+        st.error(
+            "⚠️ Gemini rate limit / quota reached. Wait about a minute and try again. "
+            "If it keeps happening, your daily quota may be used up — check Google AI Studio "
+            "(Usage / Rate limits), switch the model in `GEMINI_MODEL`, or enable billing."
+        )
+    else:
+        st.error(f"⚠️ The AI step failed: {type(exc).__name__}")
+    with st.expander("Technical details"):
+        st.code(f"{type(exc).__name__}: {exc}")
 
 
 # ── Agent 1/2 — Query & Symptom agents ──────────────────────────────────
@@ -140,7 +180,6 @@ def _tavily_search_with_retry(tavily_client, query, max_results=10, search_depth
     before their network stack (DNS/TLS) has fully warmed up, which raises a
     transient requests.exceptions.ConnectionError. Retrying a couple of times
     with a short backoff clears this without the user ever seeing an error."""
-    import time
     from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout
 
     last_error = None
@@ -209,6 +248,20 @@ def geocode_hospitals(results, city, city_coords, geolocator_tuple):
     return located
 
 
+# ── FIX: compact table sent to the LLM (keeps token usage low) ──────────
+def slim_table_markdown(df, snippet_chars=250):
+    """The full 'Content' column is long scraped web text and burns the
+    tokens-per-minute quota. Send only the key columns + a short snippet."""
+    slim = df[["Name", "Rating", "Address", "URL"]].copy()
+    if "Content" in df.columns:
+        slim["Snippet"] = (
+            df["Content"].fillna("").astype(str)
+            .str.replace(r"\s+", " ", regex=True)
+            .str[:snippet_chars]
+        )
+    return slim.to_markdown(index=False)
+
+
 # ── Agents 5/6 — Comparison / Recommendation chains ─────────────────────
 def build_chains(llm):
     from langchain_core.prompts import ChatPromptTemplate
@@ -258,7 +311,8 @@ medical advice.
 
 
 def comparison_agent(df, comparison_chain):
-    return comparison_chain.invoke({"hospitals_table": df.to_markdown(index=False)})
+    # FIX: slim table instead of df.to_markdown() on the full dataframe
+    return comparison_chain.invoke({"hospitals_table": slim_table_markdown(df)})
 
 
 def recommendation_agent(comparison_html, budget, specialist, recommendation_chain):
@@ -281,7 +335,8 @@ def build_tool_agent(_gemini_key, _tavily_key):
         """Search the web for hospitals and doctors of a given specialist in a given city.
         Returns a markdown table of results."""
         results, _ = places_agent(specialist, city, tavily_client, geolocator_tuple)
-        return pd.DataFrame(results).to_markdown(index=False) if results else "No results found."
+        # FIX: slim table so the agent's context stays small
+        return slim_table_markdown(pd.DataFrame(results)) if results else "No results found."
 
     @tool
     def compare_hospitals_tool(hospitals_markdown_table: str) -> str:
@@ -436,16 +491,38 @@ with tab1:
                     with st.spinner("Locating hospitals on the map..."):
                         located_hospitals = geocode_hospitals(results, query["city"], coords, geolocator_tuple)
 
-                with st.spinner("Comparing hospitals..."):
-                    comparison = comparison_agent(df, comparison_chain)
-                with st.spinner("Generating final recommendation..."):
-                    recommendation = recommendation_agent(comparison, budget or "Not specified", specialist, recommendation_chain)
+                # FIX: LLM calls are wrapped so a 429 shows a message instead of crashing the app.
+                comparison = None
+                recommendation = None
+                try:
+                    with st.spinner("Comparing hospitals..."):
+                        comparison = comparison_agent(df, comparison_chain)
+                except Exception as exc:
+                    show_llm_error(exc)
+                    st.session_state.pop("tab1_results", None)
 
-                st.session_state.tab1_results = {
-                    "df": df, "coords": coords, "located_hospitals": located_hospitals,
-                    "specialist": specialist, "city": query["city"],
-                    "comparison": comparison, "recommendation": recommendation,
-                }
+                if comparison is not None:
+                    # FIX: small gap between the two back-to-back LLM calls.
+                    time.sleep(LLM_CALL_GAP_SECONDS)
+                    try:
+                        with st.spinner("Generating final recommendation..."):
+                            recommendation = recommendation_agent(
+                                comparison, budget or "Not specified", specialist, recommendation_chain
+                            )
+                    except Exception as exc:
+                        show_llm_error(exc)
+                        # Still keep the search + comparison so the user doesn't lose everything.
+                        recommendation = (
+                            "⚠️ The final recommendation couldn't be generated (AI rate limit). "
+                            "Please check the comparison table above and try again in a minute.\n\n"
+                            "This is not professional medical advice."
+                        )
+
+                    st.session_state.tab1_results = {
+                        "df": df, "coords": coords, "located_hospitals": located_hospitals,
+                        "specialist": specialist, "city": query["city"],
+                        "comparison": comparison, "recommendation": recommendation,
+                    }
     elif not keys_ready:
         st.caption("Fill in your API keys in the sidebar, then this form will unlock.")
 
@@ -502,10 +579,14 @@ with tab2:
             if not user_query.strip():
                 st.warning("Type a question first.")
             else:
-                with st.spinner("Agent is thinking, searching, and comparing..."):
-                    agent = build_tool_agent(gemini_key, tavily_key)
-                    response = agent.invoke({"messages": [{"role": "user", "content": user_query}]})
-                st.markdown(extract_text(response["messages"][-1].content))
+                # FIX: wrapped so a 429 shows a message instead of crashing the app.
+                try:
+                    with st.spinner("Agent is thinking, searching, and comparing..."):
+                        agent = build_tool_agent(gemini_key, tavily_key)
+                        response = agent.invoke({"messages": [{"role": "user", "content": user_query}]})
+                    st.markdown(extract_text(response["messages"][-1].content))
+                except Exception as exc:
+                    show_llm_error(exc)
         elif not keys_ready:
             st.caption("Fill in your API keys in the sidebar, then this box will unlock.")
 
