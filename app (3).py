@@ -53,8 +53,8 @@ def card():
 # ── Sidebar — API keys ───────────────────────────────────────────────────
 with st.sidebar:
     st.header("🔑 API Keys")
-    gemini_key = st.text_input("Gemini API Key", type="password", help="...")   # ← line ~56
-    tavily_key = st.text_input("Tavily API Key", type="password", help="...")   # ← line ~57
+    gemini_key = st.text_input("Gemini API Key", type="password", help="Get one free at https://aistudio.google.com/apikey").strip()
+    tavily_key = st.text_input("Tavily API Key", type="password", help="Get one free at https://tavily.com").strip()
     st.caption("Keys are only kept in this browser session and are never saved to disk.")
     st.divider()
     st.caption("⚠️ Educational project only — not a substitute for professional medical advice.")
@@ -62,6 +62,8 @@ with st.sidebar:
 keys_ready = bool(gemini_key) and bool(tavily_key)
 if not keys_ready:
     st.info("👈 Enter your Gemini and Tavily API keys in the sidebar to get started.")
+if tavily_key and not tavily_key.startswith("tvly-"):
+    st.warning("⚠️ That doesn't look like a Tavily key. It should start with 'tvly-'.")
 
 
 # ── Gemini model config ──────────────────────────────────────────────────
@@ -73,21 +75,24 @@ LLM_CALL_GAP_SECONDS = 4
 
 # ── Lazy resources (need API keys / are heavy) ──────────────────────────
 @st.cache_resource(show_spinner=False)
-def get_llm(_gemini_key):
+def get_llm(gemini_key):
     from langchain_google_genai import ChatGoogleGenerativeAI
+    # FIX: no leading underscore, so the cache is keyed on the key itself.
     # FIX: max_retries enables automatic backoff on 429 (per-minute limits).
     return ChatGoogleGenerativeAI(
         model=GEMINI_MODEL,
-        google_api_key=_gemini_key,
+        google_api_key=gemini_key,
         max_retries=6,
         timeout=90,
     )
 
 
 @st.cache_resource(show_spinner=False)
-def get_tavily_client(_tavily_key):
+def get_tavily_client(tavily_key):
+    # FIX: no leading underscore, so a new key creates a new client
+    # instead of reusing a cached client built with a wrong key.
     from tavily import TavilyClient
-    return TavilyClient(api_key=_tavily_key)
+    return TavilyClient(api_key=tavily_key)
 
 
 @st.cache_resource(show_spinner=False)
@@ -321,12 +326,12 @@ def recommendation_agent(comparison_html, budget, specialist, recommendation_cha
 
 # ── Agent 6b — Tool-using autonomous agent ──────────────────────────────
 @st.cache_resource(show_spinner=False)
-def build_tool_agent(_gemini_key, _tavily_key):
+def build_tool_agent(gemini_key, tavily_key):
     from langchain_core.tools import tool
     from langchain.agents import create_agent
 
-    llm = get_llm(_gemini_key)
-    tavily_client = get_tavily_client(_tavily_key)
+    llm = get_llm(gemini_key)
+    tavily_client = get_tavily_client(tavily_key)
     geolocator_tuple = get_geolocator()
     comparison_chain, _ = build_chains(llm)
 
