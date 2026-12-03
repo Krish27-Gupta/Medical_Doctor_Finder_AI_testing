@@ -53,8 +53,10 @@ def card():
 # ── Sidebar — API keys ───────────────────────────────────────────────────
 with st.sidebar:
     st.header("🔑 API Keys")
-    gemini_key = st.text_input("Gemini API Key", type="password", help="Get one free at https://aistudio.google.com/apikey")
-    tavily_key = st.text_input("Tavily API Key", type="password", help="Get one free at https://tavily.com")
+    with st.sidebar:
+    st.header("🔑 API Keys")
+    gemini_key = st.text_input("Gemini API Key", type="password", help="...")   # ← line ~56
+    tavily_key = st.text_input("Tavily API Key", type="password", help="...")   # ← line ~57
     st.caption("Keys are only kept in this browser session and are never saved to disk.")
     st.divider()
     st.caption("⚠️ Educational project only — not a substitute for professional medical advice.")
